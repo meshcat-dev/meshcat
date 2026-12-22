@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset=utf-8>
+    <title>MeshCat - redraw when a texture is loaded</title>
+    <style>
+        body { margin: 0; }
+        #meshcat-pane { width: 100vw; height: 70vh; overflow: hidden; }
+        #test-message { padding: 1em; }
+        .pass { color: green; }
+        .fail { color: red; }
+    </style>
+</head>
+<body>
+    <div id="test-message">
+        <p>
+        This test loads an OBJ and a DAE file with a texture. The image is
+        ready only after the objects were first drawn, so the scene must be drawn
+        again when it arrives.
+        </p>
+        <p>
+        Without touching the view, you should see a cube (OBJ) and a square (DAE),
+        both with a red/white checkerboard texture; neither may be black. The
+        status below should report PASS.
+        </p>
+        <div id="status-message">Running...</div>
+        <ul id="test-results"></ul>
+    </div>
+    <div id="meshcat-pane"></div>
+
+    <script src="../dist/main.min.js"></script>
+    <script>
+        const viewer = new MeshCat.Viewer(document.getElementById("meshcat-pane"));
+        const status_dom = document.getElementById("status-message");
+        const results_dom = document.getElementById("test-results");
+        let failure_count = 0;
+
+        function record_result(ok, message) {
+            const item = document.createElement("li");
+            item.textContent = `${ok ? "PASS" : "FAIL"}: ${message}`;
+            item.className = ok ? "pass" : "fail";
+            results_dom.appendChild(item);
+            if (!ok) ++failure_count;
+        }
+
+        function finish() {
+            status_dom.textContent = failure_count === 0 ? "PASS" : "FAIL";
+            status_dom.className = failure_count === 0 ? "pass" : "fail";
+        }
+
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+        // Returns the data URL of a square checkerboard image.
+        function make_checkerboard(size) {
+            const canvas = document.createElement("canvas");
+            canvas.width = canvas.height = size;
+            const context = canvas.getContext("2d");
+            for (let row = 0; row < 4; ++row) {
+                for (let column = 0; column < 4; ++column) {
+                    context.fillStyle = (row + column) % 2 === 0 ? "#ff4444" : "#ffffff";
+                    context.fillRect(column * size / 4, row * size / 4, size / 4, size / 4);
+                }
+            }
+            return canvas.toDataURL("image/png");
+        }
+
+        // Returns the "v" and "vn" lines of a unit cube centered at (0, y, 0.5).
+        function cube_vertices(y) {
+            let lines = "";
+            for (const dx of [-0.5, 0.5]) {
+                for (const dy of [-0.5, 0.5]) {
+                    for (const z of [0, 1]) {
+                        lines += `v ${dx} ${y + dy} ${z}\n`;
+                    }
+                }
+            }
+            return lines;
+        }
+        // The four corners of each cube face, as zero-based vertex indices, and
+        // the zero-based index of its normal.
+        const cube_faces = [
+            [[0, 1, 3, 2], 0], [[4, 6, 7, 5], 1], [[0, 4, 5, 1], 2],
+            [[2, 3, 7, 6], 3], [[0, 2, 6, 4], 4], [[1, 5, 7, 3], 5]];
+        const obj_normals =
+            "vn -1 0 0\nvn 1 0 0\nvn 0 -1 0\nvn 0 1 0\nvn 0 0 -1\nvn 0 0 1\n";
+        const obj_uvs = "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n";
+        // Returns the "f" lines for some faces of the cube whose vertices start
+        // at first_vertex (one-based).
+        function face_lines(first_vertex, has_uvs, faces = cube_faces) {
+            return faces.map(([corners, normal]) => "f " + corners.map(
+                (corner, i) => `${first_vertex + corner}/${has_uvs ? i + 1 : ""}/${normal + 1}`
+            ).join(" ")).join("\n") + "\n";
+        }
+
+        const obj_contents = "mtllib cube.mtl\nusemtl checkerboard\n" + cube_vertices(-1) +
+            obj_normals + obj_uvs + face_lines(1, true);
+        const mtl_contents = "newmtl checkerboard\nKd 1 1 1\nmap_Kd texture.png\n";
+        const dae_contents = `<?xml version="1.0" encoding="utf-8"?>
+<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+  <asset><unit name="meter" meter="1"/><up_axis>Y_UP</up_axis></asset>
+  <library_images><image id="image"><init_from>texture.png</init_from></image></library_images>
+  <library_effects><effect id="effect"><profile_COMMON>
+    <newparam sid="surface"><surface type="2D"><init_from>image</init_from></surface></newparam>
+    <newparam sid="sampler"><sampler2D><source>surface</source></sampler2D></newparam>
+    <technique sid="common"><lambert>
+      <diffuse><texture texture="sampler" texcoord="UV"/></diffuse>
+    </lambert></technique>
+  </profile_COMMON></effect></library_effects>
+  <library_materials><material id="material"><instance_effect url="#effect"/></material></library_materials>
+  <library_geometries><geometry id="square"><mesh>
+    <source id="positions"><float_array id="positions-array" count="12">0 0.5 0  0 1.5 0  0 1.5 1  0 0.5 1</float_array>
+      <technique_common><accessor source="#positions-array" count="4" stride="3">
+        <param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/>
+      </accessor></technique_common></source>
+    <source id="uvs"><float_array id="uvs-array" count="8">0 0 1 0 1 1 0 1</float_array>
+      <technique_common><accessor source="#uvs-array" count="4" stride="2">
+        <param name="S" type="float"/><param name="T" type="float"/>
+      </accessor></technique_common></source>
+    <vertices id="vertices"><input semantic="POSITION" source="#positions"/></vertices>
+    <triangles material="material" count="2">
+      <input semantic="VERTEX" source="#vertices" offset="0"/>
+      <input semantic="TEXCOORD" source="#uvs" offset="0" set="0"/>
+      <p>0 1 2 0 2 3</p>
+    </triangles>
+  </mesh></geometry></library_geometries>
+  <library_visual_scenes><visual_scene id="scene"><node id="node">
+    <instance_geometry url="#square"><bind_material><technique_common>
+      <instance_material symbol="material" target="#material">
+        <bind_vertex_input semantic="UV" input_semantic="TEXCOORD" input_set="0"/>
+      </instance_material></technique_common></bind_material></instance_geometry>
+  </node></visual_scene></library_visual_scenes>
+  <scene><instance_visual_scene url="#scene"/></scene>
+</COLLADA>`;
+
+        const resources = {"texture.png": make_checkerboard(64)};
+
+        // Delay all images, so that they always arrive after the first draw.
+        const image_src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
+        Object.defineProperty(HTMLImageElement.prototype, "src", {
+            ...image_src,
+            set(url) { setTimeout(() => image_src.set.call(this, url), 500); }
+        });
+
+        function find_texture(name) {
+            let texture = null;
+            viewer.scene_tree.find([name, "<object>"]).object.traverse((node) => {
+                for (const material of [].concat(node.material || [])) {
+                    texture = texture || material.map;
+                }
+            });
+            return texture;
+        }
+        const is_loaded = (texture) => Boolean(texture && texture.image);
+
+        // Remember which textures were available the last time the scene was drawn.
+        const names = ["obj", "dae"];
+        let first_draw = null;
+        let last_draw = null;
+        const original_render = viewer.render.bind(viewer);
+        viewer.render = () => {
+            original_render();
+            last_draw = names.map((name) => is_loaded(find_texture(name)));
+            first_draw = first_draw || last_draw;
+        };
+
+        async function run_test() {
+            // Let the redraws of the viewer's start-up pass; they would hide a
+            // missing redraw.
+            await sleep(1000);
+            for (const [name, data] of [["obj", obj_contents], ["dae", dae_contents]]) {
+                viewer.handle_command({
+                    type: "set_object",
+                    path: "/" + name,
+                    object: {
+                        metadata: {version: 4.5, type: "Object"},
+                        object: {
+                            type: "_meshfile_object",
+                            format: name,
+                            data: data,
+                            mtl_library: name === "obj" ? mtl_contents : undefined,
+                            resources: resources
+                        }
+                    }
+                });
+            }
+            first_draw = null;
+            for (let i = 0; i < 100; ++i) {
+                await sleep(100);
+                if (names.every((name) => is_loaded(find_texture(name)))) break;
+            }
+            await sleep(500);
+            names.forEach((name, i) => {
+                record_result(is_loaded(find_texture(name)), `${name}: texture is loaded`);
+                record_result(last_draw !== null && last_draw[i],
+                    `${name}: scene was drawn after the texture was loaded`);
+            });
+            if (first_draw !== null && first_draw.every(Boolean)) {
+                record_result(false,
+                    "inconclusive: the textures were ready before the first draw");
+            }
+            finish();
+        }
+        run_test();
+    </script>
+</body>
+</html>
