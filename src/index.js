@@ -912,7 +912,8 @@ class SceneNode {
         for (let name of Object.keys(this.children)) {
             this.children[name].dispose_recursive();
         }
-        dispose(this.object);
+        // The object can be the root of a tree, e.g., a glTF scene.
+        this.object.traverse(dispose);
     }
 
     delete(path) {
@@ -942,6 +943,16 @@ function remove_folders(gui) {
     }
 }
 
+function dispose_material(material) {
+    // Besides "map", a material can have a normal map, an emissive map, etc.
+    for (let value of Object.values(material)) {
+        if (value && value.isTexture) {
+            value.dispose();
+        }
+    }
+    material.dispose();
+}
+
 function dispose(object) {
     if (!object) {
         return;
@@ -952,16 +963,10 @@ function dispose(object) {
     if (object.material) {
         if (Array.isArray(object.material)) {
             for (let material of object.material) {
-                if (material.map) {
-                    material.map.dispose();
-                }
-                material.dispose();
+                dispose_material(material);
             }
         } else {
-            if (object.material.map) {
-                object.material.map.dispose();
-            }
-            object.material.dispose();
+            dispose_material(object.material);
         }
     }
 }
