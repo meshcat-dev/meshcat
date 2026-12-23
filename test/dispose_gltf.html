@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset=utf-8>
+    <title>MeshCat - dispose glTF</title>
+    <style>
+        body { margin: 0; }
+        #meshcat-pane { width: 100vw; height: 70vh; overflow: hidden; }
+        #test-message { padding: 1em; }
+        .pass { color: green; }
+        .fail { color: red; }
+    </style>
+</head>
+<body>
+    <div id="test-message">
+        <p>
+        This test repeatedly replaces a glTF object, then deletes it, and checks
+        that the GPU resources of the replaced objects are released. The meshes
+        of a glTF file are descendants of the scene node's object.
+        </p>
+        <p>
+        While the test runs you should see two checkerboard squares; they
+        disappear at the end. The status below should report PASS.
+        </p>
+        <div id="status-message">Running...</div>
+        <ul id="test-results"></ul>
+    </div>
+    <div id="meshcat-pane"></div>
+
+    <script src="../dist/main.min.js"></script>
+    <script>
+        const viewer = new MeshCat.Viewer(document.getElementById("meshcat-pane"));
+        const status_dom = document.getElementById("status-message");
+        const results_dom = document.getElementById("test-results");
+        let failure_count = 0;
+
+        function record_result(ok, message) {
+            const item = document.createElement("li");
+            item.textContent = `${ok ? "PASS" : "FAIL"}: ${message}`;
+            item.className = ok ? "pass" : "fail";
+            results_dom.appendChild(item);
+            if (!ok) ++failure_count;
+        }
+
+        function finish() {
+            status_dom.textContent = failure_count === 0 ? "PASS" : "FAIL";
+            status_dom.className = failure_count === 0 ? "pass" : "fail";
+        }
+
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+        // Returns the data URL of a square checkerboard image.
+        function make_checkerboard(size) {
+            const canvas = document.createElement("canvas");
+            canvas.width = canvas.height = size;
+            const context = canvas.getContext("2d");
+            for (let row = 0; row < 4; ++row) {
+                for (let column = 0; column < 4; ++column) {
+                    context.fillStyle = (row + column) % 2 === 0 ? "#ff4444" : "#ffffff";
+                    context.fillRect(column * size / 4, row * size / 4, size / 4, size / 4);
+                }
+            }
+            return canvas.toDataURL("image/png");
+        }
+
+        // A root node with two child meshes that share a geometry and the images. The
+        // material uses several kinds of textures, each with its own image.
+        function make_gltf() {
+            const buffer = new ArrayBuffer(92);
+            new Float32Array(buffer, 0, 12).set([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0]);
+            new Float32Array(buffer, 48, 8).set([0, 0, 1, 0, 1, 1, 0, 1]);
+            new Uint16Array(buffer, 80, 6).set([0, 1, 2, 0, 2, 3]);
+            const base64 = btoa(String.fromCharCode(...new Uint8Array(buffer)));
+            const attributes = {POSITION: 0, TEXCOORD_0: 1};
+            const material = {
+                doubleSided: true,
+                pbrMetallicRoughness: {baseColorTexture: {index: 0},
+                                       metallicRoughnessTexture: {index: 1}},
+                normalTexture: {index: 2},
+                emissiveTexture: {index: 3},
+                emissiveFactor: [0.1, 0.1, 0.1]
+            };
+            return JSON.stringify({
+                asset: {version: "2.0"},
+                scene: 0,
+                scenes: [{nodes: [0]}],
+                nodes: [{children: [1, 2]}, {mesh: 0, translation: [-1.5, 0, 0]},
+                        {mesh: 1, translation: [0.5, 0, 0]}],
+                meshes: [{primitives: [{attributes, indices: 2, material: 0}]},
+                         {primitives: [{attributes, indices: 2, material: 1}]}],
+                materials: [material, material],
+                textures: [0, 1, 2, 3].map((source) => ({source})),
+                images: [64, 68, 72, 76].map((size) => ({uri: make_checkerboard(size)})),
+                buffers: [{byteLength: 92,
+                           uri: "data:application/octet-stream;base64," + base64}],
+                bufferViews: [{buffer: 0, byteOffset: 0, byteLength: 48},
+                              {buffer: 0, byteOffset: 48, byteLength: 32},
+                              {buffer: 0, byteOffset: 80, byteLength: 12}],
+                accessors: [
+                    {bufferView: 0, componentType: 5126, count: 4, type: "VEC3",
+                     min: [0, 0, 0], max: [1, 1, 0]},
+                    {bufferView: 1, componentType: 5126, count: 4, type: "VEC2"},
+                    {bufferView: 2, componentType: 5123, count: 6, type: "SCALAR"}]
+            });
+        }
+        const gltf_contents = make_gltf();
+
+        // Sets the object, waits until it replaced the previous one, and draws it.
+        async function set_gltf() {
+            const node = viewer.scene_tree.find(["gltf", "<object>"]);
+            const previous_object = node.object;
+            viewer.handle_command({
+                type: "set_object",
+                path: "/gltf",
+                object: {
+                    metadata: {version: 4.5, type: "Object"},
+                    object: {type: "_meshfile_object", format: "gltf", data: gltf_contents}
+                }
+            });
+            for (let i = 0; node.object === previous_object; ++i) {
+                if (i === 1000) throw new Error("the glTF file was not loaded");
+                await sleep(5);
+            }
+            viewer.render();
+        }
+
+        function memory() {
+            const {geometries, textures} = viewer.renderer.info.memory;
+            return {geometries, textures};
+        }
+
+        async function run_test() {
+            await set_gltf();
+            const first = memory();
+            for (let i = 0; i < 20; ++i) await set_gltf();
+            const replaced = memory();
+            viewer.handle_command({type: "delete", path: "/gltf"});
+            viewer.render();
+            const deleted = memory();
+            for (const kind of ["geometries", "textures"]) {
+                record_result(replaced[kind] === first[kind],
+                    `${kind} after 20 replacements: ${replaced[kind]}, expected ${first[kind]}`);
+                record_result(deleted[kind] < first[kind],
+                    `${kind} after delete: ${deleted[kind]}, expected less than ${first[kind]}`);
+            }
+            finish();
+        }
+        run_test().catch((error) => {
+            record_result(false, String(error));
+            finish();
+        });
+    </script>
+</body>
+</html>
