@@ -326,6 +326,8 @@ class ExtensibleObjectLoader extends THREE.ObjectLoader {
             let geometry;
             let material;
             let manager = new THREE.LoadingManager();
+            // Textures load asynchronously; draw the scene again once they are ready.
+            manager.onLoad = () => this.onTextureLoad();
             let path = ( json.url === undefined ) ? undefined : THREE.LoaderUtils.extractUrlBase( json.url );
             manager.setURLModifier(url => {
                 if (json.resources[url] !== undefined) {
@@ -340,7 +342,6 @@ class ExtensibleObjectLoader extends THREE.ObjectLoader {
                     let mtl_parse_result = mtl_loader.parse(json.mtl_library + "\n", "");
                     let materials = MtlObjBridge.addMaterialsFromMtlLoader(mtl_parse_result);
                     loader.setMaterials(materials);
-                    this.onTextureLoad();
                 }
                 let obj = loader.parse(json.data + "\n", path);
                 geometry = merge_geometries(obj, true);
@@ -348,7 +349,6 @@ class ExtensibleObjectLoader extends THREE.ObjectLoader {
                 material = geometry.material;
             } else if (json.format == "dae") {
                 let loader = new ColladaLoader(manager);
-                loader.onTextureLoad = this.onTextureLoad;
                 let obj = loader.parse(json.data, path);
                 geometry = merge_geometries(obj.scene, true);
                 geometry.uuid = json.uuid;
