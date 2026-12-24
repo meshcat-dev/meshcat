@@ -1,0 +1,24 @@
+# Checks that the generated files in dist/ match the sources.
+name: Check dist
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  check-dist:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rebuild dist
+        run: ./rebuild/rebuild.sh
+      - name: Compare with the committed files
+        run: |
+          if ! git diff --stat --exit-code -- dist; then
+            echo "::error::dist/ does not match the sources. Run rebuild/rebuild.sh and commit the result."
+            exit 1
+          fi
