@@ -10,5 +10,5 @@ ENV NODE_OPTIONS=--openssl-legacy-provider
 RUN \
   --mount=type=cache,target=/root/.yarn \
   --mount=type=cache,target=./node_modules/.cache/webpack \
-   yarn install
+   yarn install --frozen-lockfile
 ENTRYPOINT npm run build
